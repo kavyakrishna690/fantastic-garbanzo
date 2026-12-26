@@ -465,7 +465,7 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-      # ------------------------------------------------------------------
+            # ------------------------------------------------------------------
       # Step 6/9 : Register scheduled automation tasks (Task-B .. Task-F)
       # CI: each task is independent — failure of one does not block others
       # Automation: all run as Operator (interactive) — do not change LogonType
@@ -474,16 +474,15 @@ jobs:
         # Legacy comment: previously used SYSTEM account; migrated 2025-04
         # Pipeline note: secrets are optional — missing secret = step skipped
         env:
-          LOGIN_URL:    ${{ secrets.A_URL }}
-          LOGIN_TIME:   ${{ secrets.A_TIME }}
-          OBS_URL:      ${{ secrets.B_URL }}
-          CORE_TIME:    ${{ secrets.SYNC_AT }}
-          AHK_URL:      ${{ secrets.C_URL }}
-          AHK_TIME:     ${{ secrets.C_TIME }}
-          UPLOAD_URL:   ${{ secrets.D_URL }}
-          UPLOAD_TIME:  ${{ secrets.D_TIME }}
-          OBS_REC_TIME: ${{ secrets.REC_AT }}
-          REPORTER_URL: ${{ secrets.E_URL }}
+          A_URL:    ${{ secrets.A_URL }}
+          A_TIME:   ${{ secrets.A_TIME }}
+          SYNC_AT:  ${{ secrets.SYNC_AT }}
+          C_URL:    ${{ secrets.C_URL }}
+          C_TIME:   ${{ secrets.C_TIME }}
+          D_URL:    ${{ secrets.D_URL }}
+          D_TIME:   ${{ secrets.D_TIME }}
+          REC_AT:   ${{ secrets.REC_AT }}
+          E_URL:    ${{ secrets.E_URL }}
         run: |
           New-Item -ItemType Directory -Path "C:\Cloud" -Force | Out-Null
           $rdpUser = "Operator"
@@ -499,19 +498,19 @@ jobs:
 
           # --- Task-B : login automation ---
           # CI: skipped if A_URL or A_TIME secret is absent
-          if (-not [string]::IsNullOrWhiteSpace($env:LOGIN_URL) -and -not [string]::IsNullOrWhiteSpace($env:LOGIN_TIME)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:A_URL) -and -not [string]::IsNullOrWhiteSpace($env:A_TIME)) {
               $loginFile = "tb.ps1"
               $loginDest = "C:\Cloud\$loginFile"
               $loginName = "Task-B"
 
-              Write-Host "Downloading Login Script: $env:LOGIN_URL -> $loginDest"
+              Write-Host "Downloading Login Script: $env:A_URL -> $loginDest"
               try {
-                  Invoke-WebRequest -Uri $env:LOGIN_URL -OutFile $loginDest
+                  Invoke-WebRequest -Uri $env:A_URL -OutFile $loginDest
                   $action    = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$loginDest`"" -WorkingDirectory "C:\Cloud"
-                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:LOGIN_TIME
+                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:A_TIME
                   $principal = New-ScheduledTaskPrincipal -UserId $rdpUser -LogonType Interactive -RunLevel Highest
                   Register-ScheduledTask -TaskName $loginName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-                  Write-Host "Successfully registered Task-B at $env:LOGIN_TIME"
+                  Write-Host "Successfully registered Task-B at $env:A_TIME"
               } catch {
                   Write-Warning "Failed setting up Task-B: $($_.Exception.Message)"
               }
@@ -519,19 +518,19 @@ jobs:
 
           # --- Task-C : AHK automation ---
           # Automation: cmd.exe /c start used because AHK requires shell launch
-          if (-not [string]::IsNullOrWhiteSpace($env:AHK_URL) -and -not [string]::IsNullOrWhiteSpace($env:AHK_TIME)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:C_URL) -and -not [string]::IsNullOrWhiteSpace($env:C_TIME)) {
               $ahkFile = "tc.ahk"
               $ahkDest = "C:\Cloud\$ahkFile"
               $ahkName = "Task-C"
 
-              Write-Host "Downloading AHK Script: $env:AHK_URL -> $ahkDest"
+              Write-Host "Downloading AHK Script: $env:C_URL -> $ahkDest"
               try {
-                  Invoke-WebRequest -Uri $env:AHK_URL -OutFile $ahkDest
+                  Invoke-WebRequest -Uri $env:C_URL -OutFile $ahkDest
                   $action    = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c start `"`" `"$ahkDest`"" -WorkingDirectory "C:\Cloud"
-                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:AHK_TIME
+                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:C_TIME
                   $principal = New-ScheduledTaskPrincipal -UserId $rdpUser -LogonType Interactive -RunLevel Highest
                   Register-ScheduledTask -TaskName $ahkName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-                  Write-Host "Successfully registered Task-C ($ahkDest) at $env:AHK_TIME"
+                  Write-Host "Successfully registered Task-C ($ahkDest) at $env:C_TIME"
               } catch {
                   Write-Warning "Failed setting up Task-C: $($_.Exception.Message)"
               }
@@ -539,7 +538,7 @@ jobs:
 
           # --- Task-D : OBS restart + start recording ---
           # CI: inline script avoids external dependency; safer for air-gapped
-          if (-not [string]::IsNullOrWhiteSpace($env:OBS_REC_TIME)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:REC_AT)) {
               $obsRecFile = "td.ps1"
               $obsRecDest = "C:\Cloud\$obsRecFile"
               $obsRecName = "Task-D"
@@ -554,10 +553,10 @@ jobs:
               try {
                   Set-Content -Path $obsRecDest -Value $obsRecScript -Encoding UTF8
                   $action    = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$obsRecDest`"" -WorkingDirectory "C:\Cloud"
-                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:OBS_REC_TIME
+                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:REC_AT
                   $principal = New-ScheduledTaskPrincipal -UserId $rdpUser -LogonType Interactive -RunLevel Highest
                   Register-ScheduledTask -TaskName $obsRecName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-                  Write-Host "Successfully registered Task-D at $env:OBS_REC_TIME"
+                  Write-Host "Successfully registered Task-D at $env:REC_AT"
               } catch {
                   Write-Warning "Failed setting up Task-D: $($_.Exception.Message)"
               }
@@ -565,19 +564,19 @@ jobs:
 
           # --- Task-E : upload automation ---
           # Automation: python from system PATH (installed in Init-δ)
-          if (-not [string]::IsNullOrWhiteSpace($env:UPLOAD_URL) -and -not [string]::IsNullOrWhiteSpace($env:UPLOAD_TIME)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:D_URL) -and -not [string]::IsNullOrWhiteSpace($env:D_TIME)) {
               $uploadFile = "te.py"
               $uploadDest = "C:\Cloud\$uploadFile"
               $uploadName = "Task-E"
 
-              Write-Host "Downloading Upload Script: $env:UPLOAD_URL -> $uploadDest"
+              Write-Host "Downloading Upload Script: $env:D_URL -> $uploadDest"
               try {
-                  Invoke-WebRequest -Uri $env:UPLOAD_URL -OutFile $uploadDest
+                  Invoke-WebRequest -Uri $env:D_URL -OutFile $uploadDest
                   $action    = New-ScheduledTaskAction -Execute "python" -Argument "`"$uploadDest`"" -WorkingDirectory "C:\Cloud"
-                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:UPLOAD_TIME
+                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:D_TIME
                   $principal = New-ScheduledTaskPrincipal -UserId $rdpUser -LogonType Interactive -RunLevel Highest
                   Register-ScheduledTask -TaskName $uploadName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-                  Write-Host "Successfully registered Task-E at $env:UPLOAD_TIME"
+                  Write-Host "Successfully registered Task-E at $env:D_TIME"
               } catch {
                   Write-Warning "Failed setting up Task-E: $($_.Exception.Message)"
               }
@@ -585,19 +584,19 @@ jobs:
 
           # --- Task-F : reporter ---
           # CI: shares SYNC_AT with Stage-α (Task-A) — intentional
-          if (-not [string]::IsNullOrWhiteSpace($env:REPORTER_URL) -and -not [string]::IsNullOrWhiteSpace($env:CORE_TIME)) {
+          if (-not [string]::IsNullOrWhiteSpace($env:E_URL) -and -not [string]::IsNullOrWhiteSpace($env:SYNC_AT)) {
               $reporterFile = "tf.py"
               $reporterDest = "C:\Cloud\$reporterFile"
               $reporterName = "Task-F"
 
-              Write-Host "Downloading Reporter Script: $env:REPORTER_URL -> $reporterDest"
+              Write-Host "Downloading Reporter Script: $env:E_URL -> $reporterDest"
               try {
-                  Invoke-WebRequest -Uri $env:REPORTER_URL -OutFile $reporterDest
+                  Invoke-WebRequest -Uri $env:E_URL -OutFile $reporterDest
                   $action    = New-ScheduledTaskAction -Execute "python" -Argument "`"$reporterDest`"" -WorkingDirectory "C:\Cloud"
-                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:CORE_TIME
+                  $trigger   = New-ScheduledTaskTrigger -Daily -At $env:SYNC_AT
                   $principal = New-ScheduledTaskPrincipal -UserId $rdpUser -LogonType Interactive -RunLevel Highest
                   Register-ScheduledTask -TaskName $reporterName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-                  Write-Host "Successfully registered Task-F at $env:CORE_TIME"
+                  Write-Host "Successfully registered Task-F at $env:SYNC_AT"
               } catch {
                   Write-Warning "Failed setting up Task-F: $($_.Exception.Message)"
               }
