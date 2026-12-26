@@ -200,6 +200,11 @@ jobs:
       # Step 3/9 : Optional virtual display driver install
       # CI: continue-on-error=true — pipeline must not fail on CDN outage
       # Automation: multiple mirrors tried in order; first success wins
+      #
+      # NOTE: if ALL mirrors fail (as seen on the previous run), the step
+      #       skips gracefully. RDP still provides a virtual display.
+      #       Recommended: upload usbmmidd_v2.zip to your repo at
+      #       drivers/usbmmidd_v2.zip so the self-hosted URL works.
       # ------------------------------------------------------------------
       - name: Init-γ
         # Fallback URLs kept in case primary CDN is unavailable
@@ -214,20 +219,35 @@ jobs:
           New-Item -ItemType Directory -Path $driverDir -Force | Out-Null
           Remove-Item $driverZip -Force -ErrorAction SilentlyContinue
 
-          # Mirror list — order is significant (first working wins)
+          # Mirror list — order matters (first working URL wins).
+          #
+          # 1) Self-hosted (RECOMMENDED): upload usbmmidd_v2.zip to
+          #    <your-repo>/drivers/usbmmidd_v2.zip. Only works for public
+          #    repos (raw.githubusercontent.com); private repos need a
+          #    release asset URL instead.
+          # 2) itsmikethetech repo — several possible asset names.
+          # 3) Wayback Machine archive of the original Amyuni file.
+          # 4) Original Amyuni URL (usually times out on GitHub runners).
           $urls = @(
-              "https://www.amyuni.com/downloads/usbmmidd_v2.zip",
-              "https://www.amyuni.com/downloads/usbmmidd.zip",
-              "https://github.com/itsmikethetech/Virtual-Display-Driver/releases/latest/download/usbmmidd_v2.zip"
+              "https://raw.githubusercontent.com/${{ github.repository }}/main/drivers/usbmmidd_v2.zip",
+              "https://github.com/itsmikethetech/Virtual-Display-Driver/releases/latest/download/Virtual-Display-Driver.zip",
+              "https://github.com/itsmikethetech/Virtual-Display-Driver/releases/latest/download/VRDD.zip",
+              "https://github.com/itsmikethetech/Virtual-Display-Driver/releases/latest/download/VirtualDisplayDriver.zip",
+              "https://web.archive.org/web/2024id_/https://www.amyuni.com/downloads/usbmmidd_v2.zip",
+              "https://web.archive.org/web/2024id_/https://www.amyuni.com/downloads/usbmmidd.zip",
+              "https://www.amyuni.com/downloads/usbmmidd_v2.zip"
           )
 
           $downloaded = $false
           foreach ($url in $urls) {
               try {
                   Write-Host "Trying $url ..."
-                  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                  Invoke-WebRequest -Uri $url -OutFile $driverZip -TimeoutSec 45 -UseBasicParsing
-                  if ((Test-Path $driverZip) -and (Get-Item $driverZip).Length -gt 100000) {
+                  # Use curl.exe with strict connect timeout for fast failure.
+                  # curl is preinstalled on windows-latest runners.
+                  & curl.exe -sSL --connect-timeout 10 --max-time 60 --fail `
+                              --retry 1 --retry-delay 1 `
+                              -o $driverZip $url 2>&1 | Out-Null
+                  if ($LASTEXITCODE -eq 0 -and (Test-Path $driverZip) -and (Get-Item $driverZip).Length -gt 100000) {
                       $downloaded = $true
                       Write-Host "Downloaded from $url ($((Get-Item $driverZip).Length) bytes)"
                       break
@@ -274,23 +294,68 @@ jobs:
       # Step 4/9 : Software installation (OBS, Zoom, AutoHotkey, Python deps)
       # CI: winget is flaky — winget itself retries internally
       # Automation: versions pinned where regression risk exists
+      #
+      # NOTE: winget + pip output is suppressed to keep the job log short.
+      #       Full logs are saved to %TEMP%\winget-*.log for debugging.
+      #       On failure, the last 20 log lines are printed and the step
+      #       throws (Init-δ is NOT continue-on-error — OBS is required).
       # ------------------------------------------------------------------
       - name: Init-δ
         # legacy: was choco-based before v2.9
         run: |
-          winget source update
-          winget install --id OBSProject.OBSStudio   --exact --source winget --accept-source-agreements --accept-package-agreements
-          winget install --id Zoom.Zoom              -e      --source winget --accept-source-agreements --accept-package-agreements
+          # ---------- 1) Update winget sources ----------
+          Write-Host "Updating winget sources..."
+          winget source update --disable-interactivity 2>&1 |
+            Tee-Object -FilePath "$env:TEMP\winget-source.log" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+              Write-Warning "winget source update returned $LASTEXITCODE — continuing (non-fatal)"
+          } else {
+              Write-Host "  sources updated."
+          }
 
+          # ---------- 2) OBS Studio ----------
+          Write-Host "Installing OBS Studio..."
+          winget install --id OBSProject.OBSStudio --exact --source winget `
+              --accept-source-agreements --accept-package-agreements `
+              --disable-interactivity 2>&1 |
+            Tee-Object -FilePath "$env:TEMP\winget-obs.log" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+              Write-Warning "OBS install failed (exit=$LASTEXITCODE). Last lines:"
+              Get-Content "$env:TEMP\winget-obs.log" -Tail 20 -ErrorAction SilentlyContinue |
+                ForEach-Object { Write-Host "  $_" }
+              throw "OBS install failed"
+          }
+          Write-Host "  OBS Studio installed."
+
+          # ---------- 3) Zoom ----------
+          Write-Host "Installing Zoom..."
+          winget install --id Zoom.Zoom -e --source winget `
+              --accept-source-agreements --accept-package-agreements `
+              --disable-interactivity 2>&1 |
+            Tee-Object -FilePath "$env:TEMP\winget-zoom.log" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Zoom install failed (exit=$LASTEXITCODE). Last lines:"
+              Get-Content "$env:TEMP\winget-zoom.log" -Tail 20 -ErrorAction SilentlyContinue |
+                ForEach-Object { Write-Host "  $_" }
+              throw "Zoom install failed"
+          }
+          Write-Host "  Zoom installed."
+
+          # ---------- 4) AutoHotkey (silent, direct download) ----------
           # Pinned AHK version — do NOT bump without regression test
+          Write-Host "Installing AutoHotkey..."
           $ahkUrl = "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.34/AutoHotkey_2.0.34_setup.exe"
           $ahkInstaller = "$env:TEMP\AutoHotkey_setup.exe"
           Invoke-WebRequest -Uri $ahkUrl -OutFile $ahkInstaller -UseBasicParsing -ErrorAction Stop
           Start-Process -FilePath $ahkInstaller -ArgumentList "/silent" -Wait -NoNewWindow
+          Remove-Item $ahkInstaller -Force -ErrorAction SilentlyContinue
+          Write-Host "  AutoHotkey installed."
 
-          # Python deps — version-pinned via pip resolver
-          python -m pip install --upgrade pip
-          pip install requests requests-toolbelt Pillow tqdm
+          # ---------- 5) Python packages (quiet) ----------
+          Write-Host "Installing Python packages..."
+          python -m pip install --upgrade --quiet --disable-pip-version-check pip
+          pip install --quiet --disable-pip-version-check requests requests-toolbelt Pillow tqdm
+          Write-Host "  Python packages installed."
 
       # ------------------------------------------------------------------
       # Step 5/9 : Stage OBS scenes/profiles + register Task-A (mover)
@@ -465,7 +530,7 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-            # ------------------------------------------------------------------
+      # ------------------------------------------------------------------
       # Step 6/9 : Register scheduled automation tasks (Task-B .. Task-F)
       # CI: each task is independent — failure of one does not block others
       # Automation: all run as Operator (interactive) — do not change LogonType
